@@ -34,10 +34,42 @@ public static class IncidentEndpoints
 
         var incidents = app.MapGroup("/api/incidents");
 
+        incidents.MapPost("/analyze", AnalyzeIncidentStructured)
+            .WithName("AnalyzeIncidentStructured");
+
         incidents.MapPost("/analyze/stream", StreamIncidentAnalysis)
             .WithName("StreamIncidentAnalysis");
 
         return app;
+    }
+
+    private static async Task<IResult> AnalyzeIncidentStructured(
+        AnalyzeLogRequest request,
+        IncidentAnalysisService analysisService,
+        CancellationToken cancellationToken)
+    {
+        if (ValidateAnalyzeRequest(request) is { } validationError)
+        {
+            return validationError;
+        }
+
+        var outcome = await analysisService.AnalyzeAsync(request, cancellationToken);
+
+        return outcome.Status switch
+        {
+            StructuredAnalysisStatus.Success => TypedResults.Ok(outcome.Response),
+            StructuredAnalysisStatus.ParseFailed or StructuredAnalysisStatus.ValidationFailed => TypedResults.Problem(
+                statusCode: StatusCodes.Status422UnprocessableEntity,
+                title: "Structured incident extraction failed",
+                detail: outcome.FailureReason,
+                extensions: new Dictionary<string, object?>
+                {
+                    ["failureStatus"] = outcome.Status.ToString(),
+                    ["errors"] = outcome.ValidationErrors,
+                    ["metadata"] = outcome.Metadata
+                }),
+            _ => TypedResults.Problem(statusCode: StatusCodes.Status500InternalServerError)
+        };
     }
 
     private static IResult StreamIncidentAnalysis(
@@ -46,6 +78,18 @@ public static class IncidentEndpoints
         IOptions<AiOptions> aiOptions,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
+    {
+        if (ValidateAnalyzeRequest(request) is { } validationError)
+        {
+            return validationError;
+        }
+
+        var logger = loggerFactory.CreateLogger("IncidentAnalyzer.Stream");
+        return TypedResults.ServerSentEvents(
+            StreamEventsAsync(request, chatClient, aiOptions.Value, logger, cancellationToken));
+    }
+
+    private static IResult? ValidateAnalyzeRequest(AnalyzeLogRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.RawLog))
         {
@@ -63,9 +107,7 @@ public static class IncidentEndpoints
             });
         }
 
-        var logger = loggerFactory.CreateLogger("IncidentAnalyzer.Stream");
-        return TypedResults.ServerSentEvents(
-            StreamEventsAsync(request, chatClient, aiOptions.Value, logger, cancellationToken));
+        return null;
     }
 
     private static async IAsyncEnumerable<SseItem<object>> StreamEventsAsync(
@@ -77,12 +119,7 @@ public static class IncidentEndpoints
     {
         var stopwatch = Stopwatch.StartNew();
         var messages = IncidentPrompts.BuildStreamingAnalysisMessages(request);
-        var chatOptions = new ChatOptions
-        {
-            ModelId = aiOptions.ModelId,
-            Temperature = aiOptions.Temperature,
-            MaxOutputTokens = aiOptions.MaxOutputTokens
-        };
+        var chatOptions = aiOptions.ToChatOptions();
 
         var sequence = 0;
         long? inputTokens = null;

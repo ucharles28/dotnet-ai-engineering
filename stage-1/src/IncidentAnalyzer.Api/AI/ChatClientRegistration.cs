@@ -21,6 +21,8 @@ public static class ChatClientRegistration
         services.AddChatClient(sp => CreateInnerClient(sp))
             .UseLogging();
 
+        services.AddScoped<IncidentAnalysisService>();
+
         return services;
     }
 
@@ -48,7 +50,18 @@ public static class ChatClientRegistration
                 "Gemini API key is missing. Set it via: dotnet user-secrets set \"AI:ApiKey\" \"<YOUR_KEY>\" --project stage-1/src/IncidentAnalyzer.Api");
         }
 
-        return new Google.GenAI.Client(apiKey: apiKey).AsIChatClient(options.ModelId);
+        var httpOptions = new Google.GenAI.Types.HttpOptions
+        {
+            Timeout = Math.Max(1, options.RequestTimeoutSeconds) * 1000,
+            RetryOptions = new Google.GenAI.Types.HttpRetryOptions
+            {
+                Attempts = 2,
+                InitialDelay = 1.0,
+                MaxDelay = 3.0
+            }
+        };
+
+        return new Google.GenAI.Client(apiKey: apiKey, httpOptions: httpOptions).AsIChatClient(options.ModelId);
     }
 
     private static IChatClient CreateOpenAiClient(AiOptions options)

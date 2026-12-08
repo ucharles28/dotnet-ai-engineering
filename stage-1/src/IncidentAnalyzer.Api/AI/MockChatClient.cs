@@ -1,10 +1,12 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using IncidentAnalyzer.Api.Domain;
 using Microsoft.Extensions.AI;
 
 namespace IncidentAnalyzer.Api.AI;
 
 /// <summary>
-/// Deterministic offline <see cref="IChatClient"/> for testing SSE streaming and DI wiring without an external LLM key.
+/// Deterministic offline <see cref="IChatClient"/> for testing SSE streaming and structured outputs without an external LLM key.
 /// </summary>
 internal sealed class MockChatClient(string modelId) : IChatClient
 {
@@ -15,8 +17,11 @@ internal sealed class MockChatClient(string modelId) : IChatClient
         ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        var analysis = BuildSyntheticAnalysis(messages);
-        var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, analysis))
+        var text = options?.ResponseFormat is ChatResponseFormatJson
+            ? BuildSyntheticStructuredJson(messages)
+            : BuildSyntheticAnalysis(messages);
+
+        var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, text))
         {
             ModelId = options?.ModelId ?? modelId,
             FinishReason = ChatFinishReason.Stop,
@@ -107,5 +112,59 @@ internal sealed class MockChatClient(string modelId) : IChatClient
             **Customer & Ledger Impact:** Customer account reflects a pending debit with unconfirmed beneficiary credit (reconciliation risk).
             **Immediate Next Action:** Do not blindly retry; inspect transfer status on the settlement rail first and trigger an idempotent status-query or reversal workflow.
             """;
+    }
+
+    private static string BuildSyntheticStructuredJson(IEnumerable<ChatMessage> messages)
+    {
+        var lastUserMessage = messages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? string.Empty;
+        if (lastUserMessage.Contains("SIMULATE_MALFORMED_JSON", StringComparison.Ordinal))
+        {
+            return "{ not valid json";
+        }
+
+        var logLower = lastUserMessage.ToLowerInvariant();
+        IncidentRecord record;
+
+        if (logLower.Contains("idempotency"))
+        {
+            record = new IncidentRecord(
+                ErrorCategory: ErrorCategory.IdempotencyConflict,
+                Severity: Severity.Medium,
+                AffectedChannel: AffectedChannel.MobileBanking,
+                RootCauseSummary: "Retry storm reused idempotency key with a mismatched SHA-256 request payload hash.",
+                CustomerAndLedgerImpact: "Duplicate debit prevented via HTTP 409 Conflict; original transfer outcome needs verification.",
+                SuggestedAction: "Query the original transfer by correlation ID and return its authoritative status.",
+                RequiresHumanReview: false,
+                Confidence: 0.94,
+                ReferencedTransactionIds: ["TXN-90127", "idem-77a9c1"]);
+        }
+        else if (logLower.Contains("91") || logLower.Contains("switch"))
+        {
+            record = new IncidentRecord(
+                ErrorCategory: ErrorCategory.SwitchDecline,
+                Severity: Severity.High,
+                AffectedChannel: AffectedChannel.PosAcquiring,
+                RootCauseSummary: "Upstream card switch returned ISO-8583 DE39=91 (Issuer or switch inoperative) after 4210ms.",
+                CustomerAndLedgerImpact: "Authorization declined upstream while local memo-hold HLD-33910 remains open pending reversal.",
+                SuggestedAction: "Verify automated hold release for HLD-33910 and monitor Switch-B heartbeat.",
+                RequiresHumanReview: true,
+                Confidence: 0.93,
+                ReferencedTransactionIds: ["TXN-77204", "HLD-33910"]);
+        }
+        else
+        {
+            record = new IncidentRecord(
+                ErrorCategory: ErrorCategory.UpstreamTimeout,
+                Severity: Severity.High,
+                AffectedChannel: AffectedChannel.NipOutward,
+                RootCauseSummary: "NIBSS outward FundTransferSingleCredit returned HTTP 504 Gateway Timeout after 30012ms post-debit.",
+                CustomerAndLedgerImpact: "Customer account debited 245,000.00 NGN with UNKNOWN settlement status and reconciliation risk.",
+                SuggestedAction: "Run an idempotent Transaction Status Query (TSQ) for NIP-20261208-88412 before any reversal or retry.",
+                RequiresHumanReview: true,
+                Confidence: 0.96,
+                ReferencedTransactionIds: ["TXN-88412", "NIP-20261208-88412"]);
+        }
+
+        return JsonSerializer.Serialize(record, IncidentAnalysisService.SerializerOptions);
     }
 }
