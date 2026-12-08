@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/stage-1/" />
+  <Folder Name="/stage-1/src/">
+    <Project Path="stage-1/src/IncidentAnalyzer.Api/IncidentAnalyzer.Api.csproj" />
+  </Folder>
+</Solution>
