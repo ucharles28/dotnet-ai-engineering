@@ -1,5 +1,6 @@
 using System.ClientModel;
 using IncidentAnalyzer.Api.Configuration;
+using IncidentAnalyzer.Api.Tools;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using OllamaSharp;
@@ -19,9 +20,13 @@ public static class ChatClientRegistration
         services.Configure<AiOptions>(configuration.GetSection(AiOptions.SectionName));
 
         services.AddChatClient(sp => CreateInnerClient(sp))
+            .UseFunctionInvocation(configure: client => client.MaximumIterationsPerRequest = 5)
             .UseLogging();
 
+        services.AddSingleton<MockLedgerStore>();
+        services.AddSingleton<LedgerDiagnosticTools>();
         services.AddScoped<IncidentAnalysisService>();
+        services.AddScoped<IncidentInvestigationService>();
 
         return services;
     }

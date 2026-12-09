@@ -40,7 +40,40 @@ public static class IncidentEndpoints
         incidents.MapPost("/analyze/stream", StreamIncidentAnalysis)
             .WithName("StreamIncidentAnalysis");
 
+        incidents.MapPost("/investigate", InvestigateIncident)
+            .WithName("InvestigateIncident");
+
         return app;
+    }
+
+    private static async Task<IResult> InvestigateIncident(
+        AnalyzeLogRequest request,
+        IncidentInvestigationService investigationService,
+        CancellationToken cancellationToken)
+    {
+        if (ValidateAnalyzeRequest(request) is { } validationError)
+        {
+            return validationError;
+        }
+
+        var outcome = await investigationService.InvestigateAsync(request, cancellationToken);
+
+        return outcome.Status switch
+        {
+            StructuredAnalysisStatus.Success => TypedResults.Ok(outcome.Response),
+            StructuredAnalysisStatus.ParseFailed or StructuredAnalysisStatus.ValidationFailed => TypedResults.Problem(
+                statusCode: StatusCodes.Status422UnprocessableEntity,
+                title: "Tool-backed incident investigation failed",
+                detail: outcome.FailureReason,
+                extensions: new Dictionary<string, object?>
+                {
+                    ["failureStatus"] = outcome.Status.ToString(),
+                    ["errors"] = outcome.ValidationErrors,
+                    ["toolCalls"] = outcome.ToolCalls,
+                    ["metadata"] = outcome.Metadata
+                }),
+            _ => TypedResults.Problem(statusCode: StatusCodes.Status500InternalServerError)
+        };
     }
 
     private static async Task<IResult> AnalyzeIncidentStructured(

@@ -17,9 +17,16 @@ internal sealed class MockChatClient(string modelId) : IChatClient
         ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        var messageList = messages as IList<ChatMessage> ?? [.. messages];
+
+        if (options?.Tools is { Count: > 0 })
+        {
+            return Task.FromResult(HandleToolConversation(messageList, options));
+        }
+
         var text = options?.ResponseFormat is ChatResponseFormatJson
-            ? BuildSyntheticStructuredJson(messages)
-            : BuildSyntheticAnalysis(messages);
+            ? BuildSyntheticStructuredJson(messageList)
+            : BuildSyntheticAnalysis(messageList);
 
         var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, text))
         {
@@ -125,7 +132,7 @@ internal sealed class MockChatClient(string modelId) : IChatClient
         var logLower = lastUserMessage.ToLowerInvariant();
         IncidentRecord record;
 
-        if (logLower.Contains("idempotency"))
+        if (logLower.Contains("txn-90127") || logLower.Contains("idem-77a9c1") || logLower.Contains("payload_mismatch"))
         {
             record = new IncidentRecord(
                 ErrorCategory: ErrorCategory.IdempotencyConflict,
@@ -138,7 +145,7 @@ internal sealed class MockChatClient(string modelId) : IChatClient
                 Confidence: 0.94,
                 ReferencedTransactionIds: ["TXN-90127", "idem-77a9c1"]);
         }
-        else if (logLower.Contains("91") || logLower.Contains("switch"))
+        else if (logLower.Contains("txn-77204") || logLower.Contains("de39=91") || logLower.Contains("declined_de39_91"))
         {
             record = new IncidentRecord(
                 ErrorCategory: ErrorCategory.SwitchDecline,
@@ -153,18 +160,79 @@ internal sealed class MockChatClient(string modelId) : IChatClient
         }
         else
         {
+            var confirmedCredited = lastUserMessage.Contains("ConfirmedCredited", StringComparison.OrdinalIgnoreCase);
             record = new IncidentRecord(
                 ErrorCategory: ErrorCategory.UpstreamTimeout,
-                Severity: Severity.High,
+                Severity: confirmedCredited ? Severity.Medium : Severity.High,
                 AffectedChannel: AffectedChannel.NipOutward,
                 RootCauseSummary: "NIBSS outward FundTransferSingleCredit returned HTTP 504 Gateway Timeout after 30012ms post-debit.",
-                CustomerAndLedgerImpact: "Customer account debited 245,000.00 NGN with UNKNOWN settlement status and reconciliation risk.",
-                SuggestedAction: "Run an idempotent Transaction Status Query (TSQ) for NIP-20261208-88412 before any reversal or retry.",
+                CustomerAndLedgerImpact: confirmedCredited
+                    ? "Account ****4821 debited 245,000.00 NGN; delayed NIBSS TSQ subsequently returned ConfirmedCredited, so funds were credited."
+                    : "Customer account debited 245,000.00 NGN with UNKNOWN settlement status and reconciliation risk.",
+                SuggestedAction: confirmedCredited
+                    ? "Do NOT reverse TXN-88412; reconcile and close the incident using TSQ confirmation sessionId=000014261208101604."
+                    : "Run an idempotent Transaction Status Query (TSQ) for NIP-20261208-88412 before any reversal or retry.",
                 RequiresHumanReview: true,
                 Confidence: 0.96,
                 ReferencedTransactionIds: ["TXN-88412", "NIP-20261208-88412"]);
         }
 
         return JsonSerializer.Serialize(record, IncidentAnalysisService.SerializerOptions);
+    }
+
+    private ChatResponse HandleToolConversation(IList<ChatMessage> messages, ChatOptions options)
+    {
+        var activeModel = options.ModelId ?? modelId;
+        var toolResults = messages
+            .SelectMany(m => m.Contents)
+            .OfType<FunctionResultContent>()
+            .ToList();
+
+        if (toolResults.Count == 0)
+        {
+            var userText = messages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? string.Empty;
+            var (transferId, channel) = InferMockQueryParameters(userText);
+
+            AIContent[] toolCalls =
+            [
+                new FunctionCallContent("call-1", "LookupTransferById", new Dictionary<string, object?> { ["transferId"] = transferId }),
+                new FunctionCallContent("call-2", "GetTransferRetryHistory", new Dictionary<string, object?> { ["transferId"] = transferId }),
+                new FunctionCallContent("call-3", "GetChannelErrorSummary", new Dictionary<string, object?> { ["channel"] = channel })
+            ];
+
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, toolCalls))
+            {
+                ModelId = activeModel,
+                FinishReason = ChatFinishReason.ToolCalls,
+                Usage = new UsageDetails { InputTokenCount = 110, OutputTokenCount = 42, TotalTokenCount = 152 }
+            };
+        }
+
+        var joinedResults = string.Join(" | ", toolResults.Select(r => r.Result?.ToString() ?? string.Empty));
+        var summary = $"Ledger diagnostic checks completed across {toolResults.Count} tool calls. Observed ledger evidence: {joinedResults}";
+
+        return new ChatResponse(new ChatMessage(ChatRole.Assistant, summary))
+        {
+            ModelId = activeModel,
+            FinishReason = ChatFinishReason.Stop,
+            Usage = new UsageDetails { InputTokenCount = 240, OutputTokenCount = 85, TotalTokenCount = 325 }
+        };
+    }
+
+    private static (string TransferId, string Channel) InferMockQueryParameters(string userText)
+    {
+        if (userText.Contains("TXN-90127", StringComparison.OrdinalIgnoreCase) ||
+            userText.Contains("idempotency", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("TXN-90127", "MobileBanking");
+        }
+
+        if (userText.Contains("TXN-77204", StringComparison.OrdinalIgnoreCase) ||
+            userText.Contains("91", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("TXN-77204", "POS-Acquiring");
+        }
+
+        return ("TXN-88412", "NIP-Outward");
     }
 }

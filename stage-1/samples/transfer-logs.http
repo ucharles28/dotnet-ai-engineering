@@ -4,7 +4,37 @@
 GET {{host}}/health
 Accept: application/json
 
-### 2. Structured extraction: NIP Interbank Transfer Timeout (TXN-88412)
+### 2. Tool-backed investigation: NIP Timeout where ledger TSQ later ConfirmedCredited (TXN-88412)
+POST {{host}}/api/incidents/investigate
+Content-Type: application/json
+
+{
+  "sourceChannel": "NIP-Outward",
+  "correlationId": "corr-9f2a11c8",
+  "rawLog": "2026-12-08T10:14:22.418Z ERROR OutwardTransferWorker [TXN-88412] Ledger debit posted (amount=245000.00 NGN, account=****4821, ref=NIP-20261208-88412). Dispatching NameEnquiry/FundTransferSingleCredit to NIBSS gateway. 2026-12-08T10:14:52.431Z ERROR NipHttpClient Upstream gateway returned HTTP 504 Gateway Timeout after 30012ms. Settlement status UNKNOWN. Skipping automatic retry pending TSQ verification."
+}
+
+### 3. Tool-backed investigation: Duplicate Idempotency Key Collision (TXN-90127)
+POST {{host}}/api/incidents/investigate
+Content-Type: application/json
+
+{
+  "sourceChannel": "MobileBanking-API",
+  "correlationId": "corr-4b88d012",
+  "rawLog": "2026-12-08T10:19:03.109Z WARN TransferController [TXN-90127] Incoming POST /transfers with Idempotency-Key=idem-77a9c1. Existing key found in Redis/Ledger from 10:18:55Z, but SHA-256 request payload hash differs (existing=e3b0c442, incoming=9f86d081). Rejecting with HTTP 409 Conflict (ERR_IDEMPOTENCY_PAYLOAD_MISMATCH) after 4 rapid client retries in 8 seconds."
+}
+
+### 4. Tool-backed investigation: Card Switch DE39=91 with open Memo Hold (TXN-77204)
+POST {{host}}/api/incidents/investigate
+Content-Type: application/json
+
+{
+  "sourceChannel": "POS-Acquiring",
+  "correlationId": "corr-3c10e774",
+  "rawLog": "2026-12-08T10:24:41.902Z ERROR CardSwitchRouter [TXN-77204] ISO-8583 0200 auth request sent to Switch-B (STAN=449102, RRN=634210449102, amount=84500.00 NGN). Received 0210 response DE39=91 (Issuer or switch inoperative) in 4210ms. Local memo-hold id=HLD-33910 created prior to dispatch; awaiting reversal confirmation."
+}
+
+### 5. Structured extraction: NIP Interbank Transfer Timeout (TXN-88412)
 POST {{host}}/api/incidents/analyze
 Content-Type: application/json
 
