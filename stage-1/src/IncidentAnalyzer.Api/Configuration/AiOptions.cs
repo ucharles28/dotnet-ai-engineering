@@ -3,7 +3,7 @@ using Microsoft.Extensions.AI;
 namespace IncidentAnalyzer.Api.Configuration;
 
 /// <summary>
-/// Configuration options for selecting and tuning the active <see cref="IChatClient"/> provider.
+/// Configuration options for selecting, caching, and hardening the active <see cref="IChatClient"/> provider.
 /// </summary>
 public sealed class AiOptions
 {
@@ -18,6 +18,11 @@ public sealed class AiOptions
     public int MaxOutputTokens { get; set; } = 4096;
     public string? ReasoningEffort { get; set; } = "Low";
     public int RequestTimeoutSeconds { get; set; } = 15;
+    public int MaxRetries { get; set; } = 2;
+    public int RetryBaseDelayMs { get; set; } = 500;
+    public bool CacheEnabled { get; set; } = true;
+    public int CacheTtlSeconds { get; set; } = 300;
+    public string? RedisConnectionString { get; set; }
 
     public ChatOptions ToChatOptions()
     {

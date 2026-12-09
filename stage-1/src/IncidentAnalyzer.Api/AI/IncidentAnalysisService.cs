@@ -33,7 +33,7 @@ public sealed class IncidentAnalysisService(
 {
     private const int LogPreviewLength = 240;
 
-    internal static readonly JsonSerializerOptions SerializerOptions = CreateSerializerOptions();
+    public static readonly JsonSerializerOptions SerializerOptions = CreateSerializerOptions();
 
     public async Task<StructuredAnalysisOutcome> AnalyzeAsync(
         AnalyzeLogRequest request,

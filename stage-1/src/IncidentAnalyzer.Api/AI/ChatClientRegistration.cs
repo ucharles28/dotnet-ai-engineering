@@ -2,6 +2,9 @@ using System.ClientModel;
 using IncidentAnalyzer.Api.Configuration;
 using IncidentAnalyzer.Api.Tools;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.Options;
 using OllamaSharp;
 using OpenAI;
@@ -17,11 +20,25 @@ public static class ChatClientRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        services.Configure<AiOptions>(configuration.GetSection(AiOptions.SectionName));
+        var aiSection = configuration.GetSection(AiOptions.SectionName);
+        services.Configure<AiOptions>(aiSection);
+        var startupOptions = aiSection.Get<AiOptions>() ?? new AiOptions();
 
-        services.AddChatClient(sp => CreateInnerClient(sp))
-            .UseFunctionInvocation(configure: client => client.MaximumIterationsPerRequest = 5)
-            .UseLogging();
+        services.AddSingleton<IDistributedCache>(sp => CreateDistributedCache(sp));
+
+        var chatBuilder = services.AddChatClient(sp => CreateInnerClient(sp))
+            .UseLogging()
+            .UseFunctionInvocation(configure: client => client.MaximumIterationsPerRequest = 5);
+
+        if (startupOptions.CacheEnabled)
+        {
+            chatBuilder.UseDistributedCache();
+        }
+
+        chatBuilder.Use((inner, sp) => new ResilienceChatClient(
+            inner,
+            sp.GetRequiredService<IOptions<AiOptions>>(),
+            sp.GetRequiredService<ILogger<ResilienceChatClient>>()));
 
         services.AddSingleton<MockLedgerStore>();
         services.AddSingleton<LedgerDiagnosticTools>();
@@ -29,6 +46,53 @@ public static class ChatClientRegistration
         services.AddScoped<IncidentInvestigationService>();
 
         return services;
+    }
+
+    private static IDistributedCache CreateDistributedCache(IServiceProvider serviceProvider)
+    {
+        var options = serviceProvider.GetRequiredService<IOptions<AiOptions>>().Value;
+        var logger = serviceProvider.GetRequiredService<ILogger<FailOpenDistributedCache>>();
+        var defaultTtl = TimeSpan.FromSeconds(Math.Max(1, options.CacheTtlSeconds));
+
+        IDistributedCache backingCache;
+        if (!string.IsNullOrWhiteSpace(options.RedisConnectionString))
+        {
+            var config = BuildRedisConfiguration(options.RedisConnectionString);
+            backingCache = new RedisCache(new RedisCacheOptions
+            {
+                Configuration = config,
+                InstanceName = "IncidentAnalyzer:"
+            });
+        }
+        else
+        {
+            backingCache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+        }
+
+        return new FailOpenDistributedCache(backingCache, defaultTtl, logger);
+    }
+
+    private static string BuildRedisConfiguration(string connectionString)
+    {
+        var trimmed = connectionString.Trim();
+        var parts = new List<string> { trimmed };
+
+        if (!trimmed.Contains("abortConnect", StringComparison.OrdinalIgnoreCase))
+        {
+            parts.Add("abortConnect=false");
+        }
+
+        if (!trimmed.Contains("connectTimeout", StringComparison.OrdinalIgnoreCase))
+        {
+            parts.Add("connectTimeout=500");
+        }
+
+        if (!trimmed.Contains("syncTimeout", StringComparison.OrdinalIgnoreCase))
+        {
+            parts.Add("syncTimeout=500");
+        }
+
+        return string.Join(',', parts);
     }
 
     private static IChatClient CreateInnerClient(IServiceProvider serviceProvider)

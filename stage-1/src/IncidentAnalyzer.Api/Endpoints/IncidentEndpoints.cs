@@ -21,12 +21,20 @@ public static class IncidentEndpoints
         app.MapGet("/health", (IOptions<AiOptions> options) =>
         {
             var ai = options.Value;
+            var cacheBackend = !ai.CacheEnabled
+                ? "Disabled"
+                : string.IsNullOrWhiteSpace(ai.RedisConnectionString)
+                    ? "Memory"
+                    : "Redis";
+
             return TypedResults.Ok(new
             {
                 status = "healthy",
                 provider = ai.Provider,
                 modelId = ai.ModelId,
                 fallbackModelId = ai.FallbackModelId,
+                cacheEnabled = ai.CacheEnabled,
+                cacheBackend,
                 timestampUtc = DateTimeOffset.UtcNow
             });
         })

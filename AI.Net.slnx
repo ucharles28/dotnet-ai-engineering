@@ -1,6 +1,10 @@
 <Solution>
   <Folder Name="/stage-1/" />
   <Folder Name="/stage-1/src/">
+    <File Path="stage-1/samples/transfer-logs.http" />
     <Project Path="stage-1/src/IncidentAnalyzer.Api/IncidentAnalyzer.Api.csproj" />
+  </Folder>
+  <Folder Name="/stage-1/tests/">
+    <Project Path="stage-1/tests/IncidentAnalyzer.Tests/IncidentAnalyzer.Tests.csproj" />
   </Folder>
 </Solution>
