@@ -1,0 +1,26 @@
+@host = http://localhost:5202
+
+### 1. Health check (active models, embedding dims, document & chunk counts)
+GET {{host}}/health
+Accept: application/json
+
+### 2. Ingest all 5 seeded core-banking runbooks & postmortems
+POST {{host}}/api/documents/ingest-seed
+Accept: application/json
+
+### 3. List ingested documents
+GET {{host}}/api/documents
+Accept: application/json
+
+### 4. Inspect chunks for a document (replace documentId from step 2/3)
+GET {{host}}/api/documents/doc-a1b2c3d4e5f6/chunks
+Accept: application/json
+
+### 5. Ingest a custom Markdown runbook
+POST {{host}}/api/documents/ingest
+Content-Type: application/json
+
+{
+  "sourceFile": "atm-dispense-error-reconciliation.md",
+  "markdownContent": "---\ntitle: ATM Cash Dispense Partial-Reversal Runbook\ninstitutionType: CommercialBank\nchannel: ATM\nerrorCode: ATM-DISPENSE-FAIL\ndocumentType: Runbook\n---\n\n## Trigger\nATM terminal reports hardware dispense jam after host debit approved.\n\n## Action\nWait for automatic 0420 reversal within 15 minutes before raising a journal dispute.\n"
+}

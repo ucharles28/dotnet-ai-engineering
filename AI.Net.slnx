@@ -7,4 +7,9 @@
   <Folder Name="/stage-1/tests/">
     <Project Path="stage-1/tests/IncidentAnalyzer.Tests/IncidentAnalyzer.Tests.csproj" />
   </Folder>
+  <Folder Name="/stage-2/" />
+  <Folder Name="/stage-2/src/">
+    <File Path="stage-2/samples/runbook-copilot.http" />
+    <Project Path="stage-2/src/RunbookCopilot.Api/RunbookCopilot.Api.csproj" />
+  </Folder>
 </Solution>
