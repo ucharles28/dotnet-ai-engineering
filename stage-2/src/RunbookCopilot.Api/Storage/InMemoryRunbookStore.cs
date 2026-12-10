@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
 using RunbookCopilot.Api.Domain;
+using RunbookCopilot.Api.Search;
 
 namespace RunbookCopilot.Api.Storage;
 
 /// <summary>
-/// Thread-safe in-memory runbook store used during Milestone 1 and offline testing.
+/// Thread-safe in-memory runbook store supporting filtered semantic, keyword, and hybrid RRF search.
 /// </summary>
 public sealed class InMemoryRunbookStore : IRunbookStore
 {
@@ -66,5 +67,81 @@ public sealed class InMemoryRunbookStore : IRunbookStore
         cancellationToken.ThrowIfCancellationRequested();
         var chunkCount = _chunksByDocId.Values.Sum(c => c.Count);
         return Task.FromResult((_documentsById.Count, chunkCount));
+    }
+
+    public Task<IReadOnlyList<SearchHit>> SearchAsync(
+        string query,
+        float[]? queryEmbedding,
+        SearchFilter? filter,
+        int topK,
+        string mode,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var filteredChunks = _chunksByDocId.Values
+            .SelectMany(list => list)
+            .Where(chunk => HybridSearchMath.MatchesFilter(chunk.Metadata, filter))
+            .ToArray();
+
+        if (filteredChunks.Length == 0)
+        {
+            return Task.FromResult<IReadOnlyList<SearchHit>>([]);
+        }
+
+        var candidateCount = Math.Max(topK * 4, 20);
+
+        IReadOnlyList<(RunbookChunkRecord Chunk, double Score)> semanticRanked =
+            queryEmbedding is { Length: > 0 } && !string.Equals(mode, "Keyword", StringComparison.OrdinalIgnoreCase)
+                ? filteredChunks
+                    .Select(c => (Chunk: c, Score: HybridSearchMath.CosineSimilarity(queryEmbedding, c.Embedding)))
+                    .OrderByDescending(x => x.Score)
+                    .Take(candidateCount)
+                    .ToArray()
+                : [];
+
+        IReadOnlyList<(RunbookChunkRecord Chunk, double Score)> keywordRanked =
+            !string.Equals(mode, "Semantic", StringComparison.OrdinalIgnoreCase)
+                ? filteredChunks
+                    .Select(c => (Chunk: c, Score: HybridSearchMath.ComputeKeywordScore(query, c)))
+                    .Where(x => x.Score > 0.0)
+                    .OrderByDescending(x => x.Score)
+                    .Take(candidateCount)
+                    .ToArray()
+                : [];
+
+        if (string.Equals(mode, "Semantic", StringComparison.OrdinalIgnoreCase))
+        {
+            IReadOnlyList<SearchHit> semanticHits = semanticRanked
+                .Take(topK)
+                .Select((entry, idx) => HybridSearchMath.ToSearchHit(
+                    entry.Chunk,
+                    semanticScore: entry.Score,
+                    keywordScore: null,
+                    fusedScore: Math.Round(entry.Score, 6),
+                    semanticRank: idx + 1,
+                    keywordRank: null))
+                .ToArray();
+
+            return Task.FromResult(semanticHits);
+        }
+
+        if (string.Equals(mode, "Keyword", StringComparison.OrdinalIgnoreCase))
+        {
+            IReadOnlyList<SearchHit> keywordHits = keywordRanked
+                .Take(topK)
+                .Select((entry, idx) => HybridSearchMath.ToSearchHit(
+                    entry.Chunk,
+                    semanticScore: null,
+                    keywordScore: entry.Score,
+                    fusedScore: Math.Round(entry.Score, 6),
+                    semanticRank: null,
+                    keywordRank: idx + 1))
+                .ToArray();
+
+            return Task.FromResult(keywordHits);
+        }
+
+        return Task.FromResult(HybridSearchMath.FuseReciprocalRank(semanticRanked, keywordRanked, topK));
     }
 }

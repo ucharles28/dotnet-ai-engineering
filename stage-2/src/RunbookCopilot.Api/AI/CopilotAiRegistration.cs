@@ -5,16 +5,20 @@ using OllamaSharp;
 using OpenAI;
 using RunbookCopilot.Api.Configuration;
 using RunbookCopilot.Api.Ingestion;
+using RunbookCopilot.Api.Search;
 using RunbookCopilot.Api.Storage;
 
 namespace RunbookCopilot.Api.AI;
 
 /// <summary>
 /// Registers provider-agnostic <see cref="IEmbeddingGenerator{TInput, TEmbedding}"/>,
-/// <see cref="IChatClient"/>, and ingestion services for the Runbook Copilot API.
+/// <see cref="IChatClient"/>, vector store, and search/ingestion services for the Runbook Copilot API.
 /// </summary>
 public static class CopilotAiRegistration
 {
+    private const string DefaultPostgresConnectionString =
+        "Host=localhost;Port=5432;Database=runbook_copilot;Username=postgres;Password=postgres";
+
     public static IServiceCollection AddRunbookCopilotServices(
         this IServiceCollection services,
         IConfiguration configuration)
@@ -26,11 +30,29 @@ public static class CopilotAiRegistration
         services.AddChatClient(CreateInnerChatClient)
             .UseLogging();
 
-        services.AddSingleton<IRunbookStore, InMemoryRunbookStore>();
+        services.AddSingleton<IRunbookStore>(CreateRunbookStore);
         services.AddSingleton<PdfTextExtractor>();
         services.AddScoped<RunbookIngestionService>();
+        services.AddScoped<RunbookSearchService>();
 
         return services;
+    }
+
+    private static IRunbookStore CreateRunbookStore(IServiceProvider sp)
+    {
+        var options = sp.GetRequiredService<IOptions<CopilotOptions>>().Value;
+
+        return options.StorageBackend.Trim().ToLowerInvariant() switch
+        {
+            "pgvector" or "postgres" or "postgresql" => new PgVectorRunbookStore(
+                string.IsNullOrWhiteSpace(options.PostgresConnectionString)
+                    ? DefaultPostgresConnectionString
+                    : options.PostgresConnectionString,
+                options.EmbeddingDimensions),
+            "memory" => new InMemoryRunbookStore(),
+            var unknown => throw new InvalidOperationException(
+                $"Unsupported Copilot:StorageBackend '{unknown}'. Valid values: Memory, PgVector.")
+        };
     }
 
     private static IEmbeddingGenerator<string, Embedding<float>> CreateEmbeddingGenerator(IServiceProvider sp)

@@ -18,5 +18,6 @@ public sealed class CopilotOptions
     public int OverlapTokens { get; set; } = 60;
     public string SeedDirectory { get; set; } = "../../docs/runbooks";
     public string StorageBackend { get; set; } = "Memory";
+    public string? PostgresConnectionString { get; set; }
     public int RequestTimeoutSeconds { get; set; } = 15;
 }

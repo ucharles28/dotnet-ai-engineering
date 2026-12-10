@@ -24,3 +24,50 @@ Content-Type: application/json
   "sourceFile": "atm-dispense-error-reconciliation.md",
   "markdownContent": "---\ntitle: ATM Cash Dispense Partial-Reversal Runbook\ninstitutionType: CommercialBank\nchannel: ATM\nerrorCode: ATM-DISPENSE-FAIL\ndocumentType: Runbook\n---\n\n## Trigger\nATM terminal reports hardware dispense jam after host debit approved.\n\n## Action\nWait for automatic 0420 reversal within 15 minutes before raising a journal dispute.\n"
 }
+
+### 6. Hybrid Search (Semantic + Keyword RRF): POS DE39=91 memo-hold
+POST {{host}}/api/search
+Content-Type: application/json
+
+{
+  "query": "POS transaction failed with DE39=91 and left a memo-hold open, what is the manual release procedure?",
+  "topK": 4,
+  "mode": "Hybrid"
+}
+
+### 7. Filtered Hybrid Search: NIP-Outward only
+POST {{host}}/api/search
+Content-Type: application/json
+
+{
+  "query": "Should I reverse or run TSQ after HTTP 504 timeout?",
+  "topK": 3,
+  "mode": "Hybrid",
+  "filter": {
+    "channel": "NIP-Outward"
+  }
+}
+
+### 8. Keyword-only Search: Exact error code lookup
+POST {{host}}/api/search
+Content-Type: application/json
+
+{
+  "query": "ERR_IDEMPOTENCY_PAYLOAD_MISMATCH",
+  "topK": 3,
+  "mode": "Keyword"
+}
+
+### 9. Filtered Search: MicrofinanceBank SQL reconciliation
+POST {{host}}/api/search
+Content-Type: application/json
+
+{
+  "query": "Find unmatched debits in end of day trial balance reconciliation",
+  "topK": 3,
+  "mode": "Hybrid",
+  "filter": {
+    "institutionType": "MicrofinanceBank",
+    "channel": "CoreLedger"
+  }
+}

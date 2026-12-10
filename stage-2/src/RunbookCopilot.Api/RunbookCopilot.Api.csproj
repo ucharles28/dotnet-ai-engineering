@@ -15,7 +15,9 @@
     <PackageReference Include="Microsoft.Extensions.DataIngestion" Version="11.1.0-preview.1.26607.12" />
     <PackageReference Include="Microsoft.Extensions.DataIngestion.Markdig" Version="11.1.0-preview.1.26607.12" />
     <PackageReference Include="Microsoft.ML.Tokenizers.Data.Cl100kBase" Version="3.0.0" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
     <PackageReference Include="OllamaSharp" Version="5.5.2" />
+    <PackageReference Include="Pgvector" Version="0.3.2" />
     <PackageReference Include="UglyToad.PdfPig" Version="1.7.0-custom-5" />
   </ItemGroup>
 

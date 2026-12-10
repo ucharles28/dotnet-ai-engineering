@@ -19,5 +19,6 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapDocumentEndpoints();
+app.MapSearchEndpoints();
 
 app.Run();
