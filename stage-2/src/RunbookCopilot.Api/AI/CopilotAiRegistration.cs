@@ -5,6 +5,7 @@ using OllamaSharp;
 using OpenAI;
 using RunbookCopilot.Api.Configuration;
 using RunbookCopilot.Api.Ingestion;
+using RunbookCopilot.Api.Rag;
 using RunbookCopilot.Api.Search;
 using RunbookCopilot.Api.Storage;
 
@@ -28,12 +29,17 @@ public static class CopilotAiRegistration
         services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(CreateEmbeddingGenerator);
 
         services.AddChatClient(CreateInnerChatClient)
-            .UseLogging();
+            .UseLogging()
+            .Use((inner, sp) => new CopilotResilienceChatClient(
+                inner,
+                sp.GetRequiredService<IOptions<CopilotOptions>>(),
+                sp.GetRequiredService<ILogger<CopilotResilienceChatClient>>()));
 
         services.AddSingleton<IRunbookStore>(CreateRunbookStore);
         services.AddSingleton<PdfTextExtractor>();
         services.AddScoped<RunbookIngestionService>();
         services.AddScoped<RunbookSearchService>();
+        services.AddScoped<RunbookQaService>();
 
         return services;
     }
@@ -99,9 +105,7 @@ public static class CopilotAiRegistration
             Timeout = Math.Max(1, options.RequestTimeoutSeconds) * 1000,
             RetryOptions = new Google.GenAI.Types.HttpRetryOptions
             {
-                Attempts = 2,
-                InitialDelay = 1.0,
-                MaxDelay = 3.0
+                Attempts = 1
             }
         };
 

@@ -71,3 +71,49 @@ Content-Type: application/json
     "channel": "CoreLedger"
   }
 }
+
+### 10. Grounded RAG Q&A: POS DE39=91 memo-hold release
+POST {{host}}/api/ask
+Content-Type: application/json
+
+{
+  "question": "A POS transaction failed with DE39=91 and left a memo-hold open. What steps and SQL verification should Ops run before releasing it?",
+  "topK": 3,
+  "mode": "Hybrid"
+}
+
+### 11. Filtered Grounded Q&A: NIP-Outward HTTP 504
+POST {{host}}/api/ask
+Content-Type: application/json
+
+{
+  "question": "Should we reverse a transfer immediately after an HTTP 504 timeout on NIP-Outward, and what do TSQ response codes 00 vs 25 mean?",
+  "topK": 3,
+  "mode": "Hybrid",
+  "filter": {
+    "channel": "NIP-Outward"
+  }
+}
+
+### 12. Out-of-scope refusal test (should return INSUFFICIENT_RUNBOOK_EVIDENCE)
+POST {{host}}/api/ask
+Content-Type: application/json
+
+{
+  "question": "What is our Kubernetes pod autoscaling threshold for Bitcoin settlement nodes?",
+  "topK": 3,
+  "mode": "Hybrid"
+}
+
+### 13. Streaming Grounded RAG Q&A (SSE: sources -> token -> completed)
+POST {{host}}/api/ask/stream
+Content-Type: application/json
+
+{
+  "question": "How do we verify and replay an inward NIP transfer stuck in delayed settlement for a Tier-1 wallet?",
+  "topK": 3,
+  "mode": "Hybrid",
+  "filter": {
+    "channel": "NIP-Inward"
+  }
+}

@@ -12,4 +12,7 @@
     <File Path="stage-2/samples/runbook-copilot.http" />
     <Project Path="stage-2/src/RunbookCopilot.Api/RunbookCopilot.Api.csproj" />
   </Folder>
+  <Folder Name="/stage-2/tests/">
+    <Project Path="stage-2/tests/RunbookCopilot.Tests/RunbookCopilot.Tests.csproj" />
+  </Folder>
 </Solution>

@@ -1,24 +1,33 @@
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 
 namespace RunbookCopilot.Api.AI;
 
 /// <summary>
-/// Minimal offline <see cref="IChatClient"/> placeholder so Milestone 1 DI resolves cleanly across all providers.
+/// Deterministic offline <see cref="IChatClient"/> that produces grounded responses citing retrieved
+/// <c>&lt;runbook_sources&gt;</c> indices for testing buffered and SSE streaming RAG flows.
 /// </summary>
-internal sealed class MockChatClient(string modelId) : IChatClient
+internal sealed partial class MockChatClient(string modelId) : IChatClient
 {
     public Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
         ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        var response = new ChatResponse(new ChatMessage(
-            ChatRole.Assistant,
-            "Mock copilot chat response. Grounded RAG Q&A endpoints arrive in Milestone 3."))
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var answer = BuildGroundedAnswer(messages);
+        var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, answer))
         {
             ModelId = options?.ModelId ?? modelId,
-            FinishReason = ChatFinishReason.Stop
+            FinishReason = ChatFinishReason.Stop,
+            Usage = new UsageDetails
+            {
+                InputTokenCount = 340,
+                OutputTokenCount = 72,
+                TotalTokenCount = 412
+            }
         };
 
         return Task.FromResult(response);
@@ -29,14 +38,37 @@ internal sealed class MockChatClient(string modelId) : IChatClient
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        var activeModel = options?.ModelId ?? modelId;
+        var answer = BuildGroundedAnswer(messages);
+
+        const int chunkSize = 20;
+        for (var i = 0; i < answer.Length; i += chunkSize)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var slice = answer.Substring(i, Math.Min(chunkSize, answer.Length - i));
+
+            yield return new ChatResponseUpdate(ChatRole.Assistant, slice)
+            {
+                ModelId = activeModel
+            };
+
+            await Task.Delay(15, cancellationToken);
+        }
+
         yield return new ChatResponseUpdate(
             ChatRole.Assistant,
-            "Mock copilot stream response.")
+            [
+                new UsageContent(new UsageDetails
+                {
+                    InputTokenCount = 340,
+                    OutputTokenCount = 72,
+                    TotalTokenCount = 412
+                })
+            ])
         {
-            ModelId = options?.ModelId ?? modelId,
+            ModelId = activeModel,
             FinishReason = ChatFinishReason.Stop
         };
-        await Task.CompletedTask;
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) =>
@@ -45,4 +77,29 @@ internal sealed class MockChatClient(string modelId) : IChatClient
     public void Dispose()
     {
     }
+
+    private static string BuildGroundedAnswer(IEnumerable<ChatMessage> messages)
+    {
+        var userText = messages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? string.Empty;
+        var matches = SourceTagRegex().Matches(userText);
+
+        if (matches.Count == 0)
+        {
+            return "INSUFFICIENT_RUNBOOK_EVIDENCE: No matching runbook sources were supplied to answer this question.";
+        }
+
+        var firstFile = matches[0].Groups["file"].Value;
+        var firstSection = matches[0].Groups["section"].Value;
+
+        if (matches.Count >= 2)
+        {
+            var secondSection = matches[1].Groups["section"].Value;
+            return $"Based on **{firstFile}** (`{firstSection}`), follow the documented operational verification and remediation steps before altering ledger balances [1]. Additionally, review `{secondSection}` for follow-up reconciliation checks and audit requirements [2].";
+        }
+
+        return $"Based on **{firstFile}** (`{firstSection}`), follow the documented operational verification and safe remediation steps before taking any ledger action [1].";
+    }
+
+    [GeneratedRegex(@"<source index=""(?<idx>\d+)"" file=""(?<file>[^""]+)"" section=""(?<section>[^""]+)""", RegexOptions.Compiled)]
+    private static partial Regex SourceTagRegex();
 }
