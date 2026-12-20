@@ -117,3 +117,135 @@ Mcp-Session-Id: {{sessionId}}
     }
   }
 }
+
+### 9. List MCP Resources
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "method": "resources/list",
+  "params": {}
+}
+
+### 10. Read Resource ledger://channels/summary
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "method": "resources/read",
+  "params": {
+    "uri": "ledger://channels/summary"
+  }
+}
+
+### 11. List MCP Prompts
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "prompts/list",
+  "params": {}
+}
+
+### 12. Get Prompt triage_failed_transfer
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 10,
+  "method": "prompts/get",
+  "params": {
+    "name": "triage_failed_transfer",
+    "arguments": {
+      "transferId": "NIP-20261208-88412"
+    }
+  }
+}
+
+### 13. flag_transfer_for_retry — Blocked on Settled Transfer (TXN-90127)
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 11,
+  "method": "tools/call",
+  "params": {
+    "name": "flag_transfer_for_retry",
+    "arguments": {
+      "transferId": "TXN-90127",
+      "idempotencyKey": "retry-90127-blocked",
+      "reason": "Testing guardrails on already settled transfer.",
+      "requestedBy": "uzoma.sre"
+    }
+  }
+}
+
+### 14. flag_transfer_for_retry — Confirmation Required (TXN-99410)
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "method": "tools/call",
+  "params": {
+    "name": "flag_transfer_for_retry",
+    "arguments": {
+      "transferId": "TXN-99410",
+      "idempotencyKey": "retry-99410-001",
+      "reason": "PostgreSQL deadlock rolled back prior to debit; safe to retry.",
+      "requestedBy": "uzoma.sre"
+    }
+  }
+}
+
+### 15. flag_transfer_for_retry — Approved with Explicit Fallback Confirmation Code
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 13,
+  "method": "tools/call",
+  "params": {
+    "name": "flag_transfer_for_retry",
+    "arguments": {
+      "transferId": "TXN-99410",
+      "idempotencyKey": "retry-99410-001",
+      "reason": "PostgreSQL deadlock rolled back prior to debit; safe to retry.",
+      "requestedBy": "uzoma.sre",
+      "explicitHumanConfirmed": true,
+      "confirmationCode": "CONFIRM-TXN-99410"
+    }
+  }
+}
+
+### 16. list_retry_flags — Inspect Audit Log Tickets
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 14,
+  "method": "tools/call",
+  "params": {
+    "name": "list_retry_flags",
+    "arguments": {}
+  }
+}

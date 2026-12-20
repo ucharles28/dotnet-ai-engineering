@@ -27,4 +27,20 @@ public interface ILedgerDiagnosticsRepository
         CancellationToken cancellationToken = default);
 
     Task<LedgerStats> GetStatsAsync(CancellationToken cancellationToken = default);
+
+    Task<RetryFlagRecord?> GetRetryFlagByIdempotencyKeyAsync(
+        string idempotencyKey,
+        CancellationToken cancellationToken = default);
+
+    Task<CreateRetryFlagResult> FlagTransferForRetryAsync(
+        string transferId,
+        string idempotencyKey,
+        string requestFingerprint,
+        string reason,
+        string requestedBy,
+        string confirmationMethod,
+        string? approverNote,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<RetryFlagRecord>> ListRetryFlagsAsync(CancellationToken cancellationToken = default);
 }

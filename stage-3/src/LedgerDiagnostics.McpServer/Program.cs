@@ -1,5 +1,6 @@
 using LedgerDiagnostics.McpServer.Configuration;
 using LedgerDiagnostics.McpServer.Data;
+using LedgerDiagnostics.McpServer.Tools;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,6 +16,7 @@ builder.Services.AddSingleton<ILedgerDiagnosticsRepository>(sp =>
         : new InMemoryLedgerRepository();
 });
 
+builder.Services.AddSingleton<IRetryConfirmationGate, McpRetryConfirmationGate>();
 builder.Services.AddOpenApi();
 builder.Services
     .AddMcpServer(options =>
@@ -26,7 +28,9 @@ builder.Services
         };
     })
     .WithHttpTransport()
-    .WithToolsFromAssembly();
+    .WithToolsFromAssembly()
+    .WithResourcesFromAssembly()
+    .WithPromptsFromAssembly();
 
 var app = builder.Build();
 

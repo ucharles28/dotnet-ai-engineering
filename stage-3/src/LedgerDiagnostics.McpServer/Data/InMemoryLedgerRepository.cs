@@ -9,6 +9,7 @@ public sealed class InMemoryLedgerRepository : ILedgerDiagnosticsRepository
     private readonly List<TransferStatusRecord> _transfers;
     private readonly List<TransferRetryAttemptRecord> _retryAttempts;
     private readonly List<ChannelHealthRecord> _channelHealth;
+    private readonly List<RetryFlagRecord> _retryFlags = [];
 
     public InMemoryLedgerRepository(Func<DateTimeOffset>? utcNow = null)
     {
@@ -135,6 +136,117 @@ public sealed class InMemoryLedgerRepository : ILedgerDiagnosticsRepository
                 RetryFlagCount: _transfers.Count(t => t.RetryFlagged));
 
             return Task.FromResult(stats);
+        }
+    }
+
+    public Task<RetryFlagRecord?> GetRetryFlagByIdempotencyKeyAsync(
+        string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        var key = idempotencyKey.Trim();
+        lock (_gate)
+        {
+            var match = _retryFlags.FirstOrDefault(f =>
+                string.Equals(f.IdempotencyKey, key, StringComparison.OrdinalIgnoreCase));
+            return Task.FromResult(match);
+        }
+    }
+
+    public Task<CreateRetryFlagResult> FlagTransferForRetryAsync(
+        string transferId,
+        string idempotencyKey,
+        string requestFingerprint,
+        string reason,
+        string requestedBy,
+        string confirmationMethod,
+        string? approverNote,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedTransferId = transferId.Trim();
+        var normalizedKey = idempotencyKey.Trim();
+
+        lock (_gate)
+        {
+            var existingByKey = _retryFlags.FirstOrDefault(f =>
+                string.Equals(f.IdempotencyKey, normalizedKey, StringComparison.OrdinalIgnoreCase));
+
+            if (existingByKey is not null)
+            {
+                if (string.Equals(existingByKey.RequestFingerprint, requestFingerprint, StringComparison.Ordinal))
+                {
+                    return Task.FromResult(new CreateRetryFlagResult(
+                        RetryFlagStoreOutcome.IdempotentReplay,
+                        existingByKey,
+                        existingByKey.TicketId,
+                        $"Idempotent replay: returning existing retry ticket '{existingByKey.TicketId}'."));
+                }
+
+                return Task.FromResult(new CreateRetryFlagResult(
+                    RetryFlagStoreOutcome.IdempotencyConflict,
+                    null,
+                    existingByKey.TicketId,
+                    $"Idempotency key '{normalizedKey}' was already used with different parameters (ticket '{existingByKey.TicketId}')."));
+            }
+
+            var transferIndex = _transfers.FindIndex(t =>
+                string.Equals(t.TransferId, normalizedTransferId, StringComparison.OrdinalIgnoreCase));
+
+            if (transferIndex < 0)
+            {
+                return Task.FromResult(new CreateRetryFlagResult(
+                    RetryFlagStoreOutcome.NotFound,
+                    null,
+                    null,
+                    $"Transfer '{normalizedTransferId}' was not found."));
+            }
+
+            var transfer = _transfers[transferIndex];
+            if (transfer.RetryFlagged)
+            {
+                return Task.FromResult(new CreateRetryFlagResult(
+                    RetryFlagStoreOutcome.AlreadyFlagged,
+                    null,
+                    transfer.RetryTicketId,
+                    $"Transfer '{transfer.TransferId}' is already flagged under ticket '{transfer.RetryTicketId ?? "unknown"}'."));
+            }
+
+            var now = _utcNow();
+            var ticketId = $"RTY-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
+            var flag = new RetryFlagRecord(
+                TicketId: ticketId,
+                TransferId: transfer.TransferId,
+                IdempotencyKey: normalizedKey,
+                RequestFingerprint: requestFingerprint,
+                Reason: reason.Trim(),
+                RequestedBy: requestedBy.Trim(),
+                ConfirmationMethod: confirmationMethod,
+                ApproverNote: string.IsNullOrWhiteSpace(approverNote) ? null : approverNote.Trim(),
+                CreatedAtUtc: now);
+
+            _retryFlags.Add(flag);
+            _transfers[transferIndex] = transfer with
+            {
+                RetryFlagged = true,
+                RetryTicketId = ticketId,
+                LastUpdatedAtUtc = now
+            };
+
+            return Task.FromResult(new CreateRetryFlagResult(
+                RetryFlagStoreOutcome.Created,
+                flag,
+                ticketId,
+                $"Transfer '{transfer.TransferId}' flagged for idempotent retry under ticket '{ticketId}'."));
+        }
+    }
+
+    public Task<IReadOnlyList<RetryFlagRecord>> ListRetryFlagsAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            IReadOnlyList<RetryFlagRecord> result = _retryFlags
+                .OrderByDescending(f => f.CreatedAtUtc)
+                .ToArray();
+            return Task.FromResult(result);
         }
     }
 }

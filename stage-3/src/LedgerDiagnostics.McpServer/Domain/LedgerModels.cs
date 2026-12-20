@@ -106,3 +106,46 @@ public sealed record PendingSuspenseResult(
 public sealed record ToolValidationError(
     bool Valid,
     string Error);
+
+public sealed record RetryFlagRecord(
+    string TicketId,
+    string TransferId,
+    string IdempotencyKey,
+    string RequestFingerprint,
+    string Reason,
+    string RequestedBy,
+    string ConfirmationMethod,
+    string? ApproverNote,
+    DateTimeOffset CreatedAtUtc);
+
+public static class RetryFlagStoreOutcome
+{
+    public const string Created = "Created";
+    public const string IdempotentReplay = "IdempotentReplay";
+    public const string IdempotencyConflict = "IdempotencyConflict";
+    public const string AlreadyFlagged = "AlreadyFlagged";
+    public const string NotFound = "NotFound";
+}
+
+public sealed record CreateRetryFlagResult(
+    string Outcome,
+    RetryFlagRecord? Flag,
+    string? ExistingTicketId,
+    string? Message);
+
+public sealed record FlagTransferForRetryResult(
+    bool Valid,
+    string Status,
+    string TransferId,
+    string IdempotencyKey,
+    string Backend,
+    RetryFlagRecord? RetryFlag,
+    string? ConfirmationMethod,
+    string? Message,
+    string? Error = null);
+
+public sealed record RetryFlagsListResult(
+    bool Valid,
+    string Backend,
+    int TotalFlags,
+    IReadOnlyList<RetryFlagRecord> Flags);

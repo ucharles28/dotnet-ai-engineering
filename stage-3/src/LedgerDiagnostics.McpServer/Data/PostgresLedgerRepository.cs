@@ -93,8 +93,16 @@ public sealed partial class PostgresLedgerRepository : ILedgerDiagnosticsReposit
                 request_fingerprint TEXT NOT NULL,
                 reason TEXT NOT NULL,
                 requested_by TEXT NOT NULL,
+                confirmation_method TEXT NOT NULL DEFAULT 'Unknown',
+                approver_note TEXT NULL,
                 created_at_utc TIMESTAMPTZ NOT NULL
             );
+
+            ALTER TABLE "{_schema}".retry_flags
+                ADD COLUMN IF NOT EXISTS confirmation_method TEXT NOT NULL DEFAULT 'Unknown';
+
+            ALTER TABLE "{_schema}".retry_flags
+                ADD COLUMN IF NOT EXISTS approver_note TEXT NULL;
             """;
 
         await conn.ExecuteAsync(new CommandDefinition(ddl, cancellationToken: cancellationToken));
@@ -395,6 +403,249 @@ public sealed partial class PostgresLedgerRepository : ILedgerDiagnosticsReposit
             """;
 
         return await conn.QuerySingleAsync<LedgerStats>(new CommandDefinition(sql, cancellationToken: cancellationToken));
+    }
+
+    public async Task<RetryFlagRecord?> GetRetryFlagByIdempotencyKeyAsync(
+        string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = new NpgsqlConnection(_options.PostgresConnectionString);
+
+        var sql = $"""
+            SELECT
+                ticket_id AS TicketId,
+                transfer_id AS TransferId,
+                idempotency_key AS IdempotencyKey,
+                request_fingerprint AS RequestFingerprint,
+                reason AS Reason,
+                requested_by AS RequestedBy,
+                confirmation_method AS ConfirmationMethod,
+                approver_note AS ApproverNote,
+                created_at_utc AS CreatedAtUtc
+            FROM "{_schema}".retry_flags
+            WHERE LOWER(idempotency_key) = LOWER(@Key)
+            LIMIT 1;
+            """;
+
+        var row = await conn.QueryFirstOrDefaultAsync<RetryFlagRow>(new CommandDefinition(
+            sql,
+            new { Key = idempotencyKey.Trim() },
+            cancellationToken: cancellationToken));
+
+        return row?.ToRecord();
+    }
+
+    public async Task<CreateRetryFlagResult> FlagTransferForRetryAsync(
+        string transferId,
+        string idempotencyKey,
+        string requestFingerprint,
+        string reason,
+        string requestedBy,
+        string confirmationMethod,
+        string? approverNote,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedTransferId = transferId.Trim();
+        var normalizedKey = idempotencyKey.Trim();
+
+        await using var conn = new NpgsqlConnection(_options.PostgresConnectionString);
+        await conn.OpenAsync(cancellationToken);
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken);
+
+        var existingSql = $"""
+            SELECT
+                ticket_id AS TicketId,
+                transfer_id AS TransferId,
+                idempotency_key AS IdempotencyKey,
+                request_fingerprint AS RequestFingerprint,
+                reason AS Reason,
+                requested_by AS RequestedBy,
+                confirmation_method AS ConfirmationMethod,
+                approver_note AS ApproverNote,
+                created_at_utc AS CreatedAtUtc
+            FROM "{_schema}".retry_flags
+            WHERE LOWER(idempotency_key) = LOWER(@Key)
+            LIMIT 1;
+            """;
+
+        var existingRow = await conn.QueryFirstOrDefaultAsync<RetryFlagRow>(new CommandDefinition(
+            existingSql,
+            new { Key = normalizedKey },
+            transaction: tx,
+            cancellationToken: cancellationToken));
+
+        if (existingRow is not null)
+        {
+            await tx.RollbackAsync(cancellationToken);
+            var existing = existingRow.ToRecord();
+            if (string.Equals(existing.RequestFingerprint, requestFingerprint, StringComparison.Ordinal))
+            {
+                return new CreateRetryFlagResult(
+                    RetryFlagStoreOutcome.IdempotentReplay,
+                    existing,
+                    existing.TicketId,
+                    $"Idempotent replay: returning existing retry ticket '{existing.TicketId}'.");
+            }
+
+            return new CreateRetryFlagResult(
+                RetryFlagStoreOutcome.IdempotencyConflict,
+                null,
+                existing.TicketId,
+                $"Idempotency key '{normalizedKey}' was already used with different parameters (ticket '{existing.TicketId}').");
+        }
+
+        var lockTransferSql = $"""
+            SELECT
+                transfer_id AS TransferId,
+                retry_flagged AS RetryFlagged,
+                retry_ticket_id AS RetryTicketId
+            FROM "{_schema}".transfers
+            WHERE LOWER(transfer_id) = LOWER(@TransferId)
+            FOR UPDATE;
+            """;
+
+        var lockedTransfer = await conn.QueryFirstOrDefaultAsync<TransferLockRow>(new CommandDefinition(
+            lockTransferSql,
+            new { TransferId = normalizedTransferId },
+            transaction: tx,
+            cancellationToken: cancellationToken));
+
+        if (lockedTransfer is null)
+        {
+            await tx.RollbackAsync(cancellationToken);
+            return new CreateRetryFlagResult(
+                RetryFlagStoreOutcome.NotFound,
+                null,
+                null,
+                $"Transfer '{normalizedTransferId}' was not found.");
+        }
+
+        if (lockedTransfer.RetryFlagged)
+        {
+            await tx.RollbackAsync(cancellationToken);
+            return new CreateRetryFlagResult(
+                RetryFlagStoreOutcome.AlreadyFlagged,
+                null,
+                lockedTransfer.RetryTicketId,
+                $"Transfer '{lockedTransfer.TransferId}' is already flagged under ticket '{lockedTransfer.RetryTicketId ?? "unknown"}'.");
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var ticketId = $"RTY-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
+        var cleanedNote = string.IsNullOrWhiteSpace(approverNote) ? null : approverNote.Trim();
+
+        var insertSql = $"""
+            INSERT INTO "{_schema}".retry_flags (
+                ticket_id, transfer_id, idempotency_key, request_fingerprint,
+                reason, requested_by, confirmation_method, approver_note, created_at_utc
+            )
+            VALUES (
+                @TicketId, @TransferId, @IdempotencyKey, @RequestFingerprint,
+                @Reason, @RequestedBy, @ConfirmationMethod, @ApproverNote, @CreatedAtUtc
+            );
+            """;
+
+        await conn.ExecuteAsync(new CommandDefinition(
+            insertSql,
+            new
+            {
+                TicketId = ticketId,
+                TransferId = lockedTransfer.TransferId,
+                IdempotencyKey = normalizedKey,
+                RequestFingerprint = requestFingerprint,
+                Reason = reason.Trim(),
+                RequestedBy = requestedBy.Trim(),
+                ConfirmationMethod = confirmationMethod,
+                ApproverNote = cleanedNote,
+                CreatedAtUtc = now.UtcDateTime
+            },
+            transaction: tx,
+            cancellationToken: cancellationToken));
+
+        var updateTransferSql = $"""
+            UPDATE "{_schema}".transfers
+            SET retry_flagged = TRUE,
+                retry_ticket_id = @TicketId,
+                last_updated_at_utc = @UpdatedAtUtc
+            WHERE transfer_id = @TransferId;
+            """;
+
+        await conn.ExecuteAsync(new CommandDefinition(
+            updateTransferSql,
+            new
+            {
+                TicketId = ticketId,
+                UpdatedAtUtc = now.UtcDateTime,
+                TransferId = lockedTransfer.TransferId
+            },
+            transaction: tx,
+            cancellationToken: cancellationToken));
+
+        await tx.CommitAsync(cancellationToken);
+
+        var flag = new RetryFlagRecord(
+            TicketId: ticketId,
+            TransferId: lockedTransfer.TransferId,
+            IdempotencyKey: normalizedKey,
+            RequestFingerprint: requestFingerprint,
+            Reason: reason.Trim(),
+            RequestedBy: requestedBy.Trim(),
+            ConfirmationMethod: confirmationMethod,
+            ApproverNote: cleanedNote,
+            CreatedAtUtc: now);
+
+        return new CreateRetryFlagResult(
+            RetryFlagStoreOutcome.Created,
+            flag,
+            ticketId,
+            $"Transfer '{lockedTransfer.TransferId}' flagged for idempotent retry under ticket '{ticketId}'.");
+    }
+
+    public async Task<IReadOnlyList<RetryFlagRecord>> ListRetryFlagsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = new NpgsqlConnection(_options.PostgresConnectionString);
+
+        var sql = $"""
+            SELECT
+                ticket_id AS TicketId,
+                transfer_id AS TransferId,
+                idempotency_key AS IdempotencyKey,
+                request_fingerprint AS RequestFingerprint,
+                reason AS Reason,
+                requested_by AS RequestedBy,
+                confirmation_method AS ConfirmationMethod,
+                approver_note AS ApproverNote,
+                created_at_utc AS CreatedAtUtc
+            FROM "{_schema}".retry_flags
+            ORDER BY created_at_utc DESC;
+            """;
+
+        var rows = await conn.QueryAsync<RetryFlagRow>(new CommandDefinition(sql, cancellationToken: cancellationToken));
+        return rows.Select(r => r.ToRecord()).ToArray();
+    }
+
+    private sealed class TransferLockRow
+    {
+        public string TransferId { get; set; } = string.Empty;
+        public bool RetryFlagged { get; set; }
+        public string? RetryTicketId { get; set; }
+    }
+
+    private sealed class RetryFlagRow
+    {
+        public string TicketId { get; set; } = string.Empty;
+        public string TransferId { get; set; } = string.Empty;
+        public string IdempotencyKey { get; set; } = string.Empty;
+        public string RequestFingerprint { get; set; } = string.Empty;
+        public string Reason { get; set; } = string.Empty;
+        public string RequestedBy { get; set; } = string.Empty;
+        public string ConfirmationMethod { get; set; } = string.Empty;
+        public string? ApproverNote { get; set; }
+        public DateTime CreatedAtUtc { get; set; }
+
+        public RetryFlagRecord ToRecord() => new(
+            TicketId, TransferId, IdempotencyKey, RequestFingerprint, Reason,
+            RequestedBy, ConfirmationMethod, ApproverNote, AsUtc(CreatedAtUtc));
     }
 
     private static DateTimeOffset AsUtc(DateTime dt) =>
