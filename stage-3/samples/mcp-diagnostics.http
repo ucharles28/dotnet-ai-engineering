@@ -1,0 +1,119 @@
+@host = http://localhost:5303
+@sessionId = PASTE_MCP_SESSION_ID_FROM_INITIALIZE_HEADER
+
+### 1. Health Check & Seeded Ledger Stats
+GET {{host}}/health
+
+### 2. MCP Initialize (copy the Mcp-Session-Id response header into @sessionId above)
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "initialize",
+  "params": {
+    "protocolVersion": "2025-03-26",
+    "capabilities": {},
+    "clientInfo": {
+      "name": "http-sample-client",
+      "version": "1.0.0"
+    }
+  }
+}
+
+### 3. MCP Initialized Notification
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+Mcp-Session-Id: {{sessionId}}
+
+{
+  "jsonrpc": "2.0",
+  "method": "notifications/initialized"
+}
+
+### 4. List Available Tools
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+Mcp-Session-Id: {{sessionId}}
+
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "tools/list",
+  "params": {}
+}
+
+### 5. Call lookup_transfer_status (NIP HTTP-504 timeout)
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+Mcp-Session-Id: {{sessionId}}
+
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "tools/call",
+  "params": {
+    "name": "lookup_transfer_status",
+    "arguments": {
+      "transferIdOrIdempotencyKey": "NIP-20261208-88412"
+    }
+  }
+}
+
+### 6. Call get_transfer_retry_history (Mobile 409 payload mismatch)
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+Mcp-Session-Id: {{sessionId}}
+
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "method": "tools/call",
+  "params": {
+    "name": "get_transfer_retry_history",
+    "arguments": {
+      "transferId": "TXN-90127"
+    }
+  }
+}
+
+### 7. Call get_channel_health_summary (All channels)
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+Mcp-Session-Id: {{sessionId}}
+
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "method": "tools/call",
+  "params": {
+    "name": "get_channel_health_summary",
+    "arguments": {}
+  }
+}
+
+### 8. Call list_pending_suspense_transfers (older than 15 minutes)
+POST {{host}}/mcp
+Content-Type: application/json
+Accept: application/json, text/event-stream
+Mcp-Session-Id: {{sessionId}}
+
+{
+  "jsonrpc": "2.0",
+  "id": 6,
+  "method": "tools/call",
+  "params": {
+    "name": "list_pending_suspense_transfers",
+    "arguments": {
+      "minAgeMinutes": 15,
+      "limit": 10
+    }
+  }
+}

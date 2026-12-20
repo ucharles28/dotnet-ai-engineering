@@ -15,4 +15,12 @@
   <Folder Name="/stage-2/tests/">
     <Project Path="stage-2/tests/RunbookCopilot.Tests/RunbookCopilot.Tests.csproj" />
   </Folder>
+  <Folder Name="/stage-3/" />
+  <Folder Name="/stage-3/src/">
+    <File Path="stage-3/samples/mcp-diagnostics.http" />
+    <Project Path="stage-3/src/LedgerDiagnostics.McpServer/LedgerDiagnostics.McpServer.csproj" />
+  </Folder>
+  <Folder Name="/stage-3/tests/">
+    <Project Path="stage-3/tests/LedgerDiagnostics.Tests/LedgerDiagnostics.Tests.csproj" />
+  </Folder>
 </Solution>
