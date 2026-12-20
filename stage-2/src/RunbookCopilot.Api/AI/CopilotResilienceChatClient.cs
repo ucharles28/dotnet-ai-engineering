@@ -151,6 +151,13 @@ public sealed class CopilotResilienceChatClient(
             return true;
         }
 
+        if (string.Equals(ex.GetType().Name, "ClientError", StringComparison.Ordinal))
+        {
+            return ex.Message.Contains("429", StringComparison.Ordinal) ||
+                   ex.Message.Contains("408", StringComparison.Ordinal) ||
+                   ex.Message.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase);
+        }
+
         var message = ex.Message;
         if (message.Contains("503", StringComparison.Ordinal) ||
             message.Contains("429", StringComparison.Ordinal) ||

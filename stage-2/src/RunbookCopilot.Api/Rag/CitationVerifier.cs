@@ -24,18 +24,25 @@ public static partial class CitationVerifier
 
         foreach (Match match in CitationIndexRegex().Matches(text))
         {
-            if (!int.TryParse(match.Groups[1].Value, out var index))
-            {
-                continue;
-            }
+            var rawIndices = match.Groups[1].Value.Split(
+                ',',
+                StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
-            if (index >= 1 && index <= sourceCount)
+            foreach (var rawIndex in rawIndices)
             {
-                valid.Add(index);
-            }
-            else
-            {
-                invalid.Add(index);
+                if (!int.TryParse(rawIndex, out var index))
+                {
+                    continue;
+                }
+
+                if (index >= 1 && index <= sourceCount)
+                {
+                    valid.Add(index);
+                }
+                else
+                {
+                    invalid.Add(index);
+                }
             }
         }
 
@@ -63,6 +70,6 @@ public static partial class CitationVerifier
         return (insufficient, report);
     }
 
-    [GeneratedRegex(@"\[(\d+)\]", RegexOptions.Compiled)]
+    [GeneratedRegex(@"\[(\d+(?:\s*,\s*\d+)*)\]", RegexOptions.Compiled)]
     private static partial Regex CitationIndexRegex();
 }

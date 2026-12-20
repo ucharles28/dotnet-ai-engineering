@@ -56,4 +56,32 @@ public sealed class CitationVerifierTests
         Assert.True(report.IsGrounded);
         Assert.Empty(report.Warnings);
     }
+
+    [Fact]
+    public void Verify_ParsesCommaSeparatedCitations_WhenAllWithinRange()
+    {
+        var (insufficient, report) = CitationVerifier.Verify(
+            "Check both runbooks [1, 2] and [3].",
+            sourceCount: 3);
+
+        Assert.False(insufficient);
+        Assert.True(report.IsGrounded);
+        Assert.Equal([1, 2, 3], report.ValidCitedIndices);
+        Assert.Empty(report.InvalidCitedIndices);
+        Assert.Empty(report.Warnings);
+    }
+
+    [Fact]
+    public void Verify_FlagsOutOfRangeIndexInsideCommaSeparatedCitation()
+    {
+        var (insufficient, report) = CitationVerifier.Verify(
+            "Steps [1, 5] describe the procedure.",
+            sourceCount: 2);
+
+        Assert.False(insufficient);
+        Assert.False(report.IsGrounded);
+        Assert.Equal([1], report.ValidCitedIndices);
+        Assert.Equal([5], report.InvalidCitedIndices);
+        Assert.Contains(report.Warnings, w => w.Contains("[5]", StringComparison.Ordinal));
+    }
 }

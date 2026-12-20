@@ -3,6 +3,9 @@ bin/
 obj/
 out/
 artifacts/
+node_modules/
+.next/
+.turbo/
 
 # IDE & user-specific files
 .vs/
@@ -17,6 +20,8 @@ artifacts/
 # Secrets & local configuration
 .env
 .env.*
+!.env.example
+!.env.*.example
 appsettings.*.local.json
 secrets.json
 
@@ -26,5 +31,6 @@ Thumbs.db
 
 # Logs & test results
 *.log
+npm-debug.log*
 TestResults/
 coverage/
